@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+**/node_modules/
+.vs/
+ApiCatalog.Api/wwwroot/assets/
+ApiCatalog.Api/wwwroot/index.html
+.env
+TestResults/
+*.user
+*.suo

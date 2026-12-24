@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111827">
+  <title>API-каталог</title>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <a class="brand" href="/">API-каталог <span>Вариант 11</span></a>
+      <nav>
+        <button :class="{ active: tab === 'catalog' }" @click="tab = 'catalog'">Каталог</button>
+        <template v-if="isAdmin">
+          <button :class="{ active: tab === 'imports' }" @click="openImports">Импорт</button>
+          <button :class="{ active: tab === 'access' }" @click="openAccess">Доступ по IP</button>
+          <button :class="{ active: tab === 'audit' }" @click="openAudit">Аудит</button>
+        </template>
+      </nav>
+      <span class="role" :class="isAdmin ? 'admin' : 'client'">{{ isAdmin ? 'Администратор' : 'Клиент' }}</span>
+    </header>
+
+    <main>
+      <div v-if="notice" class="notice" :class="noticeType">{{ notice }}</div>
+      <section v-if="tab === 'catalog'">
+        <div class="page-heading">
+          <div><p class="eyebrow">КАТАЛОГ ТОВАРОВ</p><h1>Найдите нужное</h1><p class="muted">Фильтруйте товары по категории и бренду.</p></div>
+          <span class="count">{{ total }} товаров</span>
+        </div>
+        <div class="filters">
+          <input v-model="search" placeholder="Поиск по названию или артикулу" @input="loadProducts">
+          <select v-model="category" @change="loadProducts"><option value="">Все категории</option><option v-for="item in options.categories" :key="item">{{ item }}</option></select>
+          <select v-model="brand" @change="loadProducts"><option value="">Все бренды</option><option v-for="item in options.brands" :key="item">{{ item }}</option></select>
+        </div>
+        <div v-if="products.length" class="product-grid">
+          <article v-for="product in products" :key="product.id" class="product-card">
+            <div class="product-meta"><span class="category">{{ product.category }}</span><span class="rating">★ {{ product.rating }}</span></div>
+            <h2>{{ product.name }}</h2>
+            <p class="muted">{{ product.brand }} · {{ product.sku }}</p>
+            <div class="product-bottom"><strong>{{ money(product.price) }}</strong><span :class="product.stock ? 'stock' : 'empty'">{{ product.stock ? `В наличии: ${product.stock}` : 'Нет в наличии' }}</span></div>
+            <details><summary>Характеристики</summary><pre>{{ prettyCharacteristics(product) }}</pre></details>
+            <button v-if="isAdmin" class="text-button" @click="editProduct(product)">Изменить карточку</button>
+          </article>
+        </div>
+        <div v-else class="empty-state">Товаров пока нет. Администратор может загрузить Excel во вкладке «Импорт».</div>
+      </section>
+
+      <section v-if="tab === 'imports' && isAdmin">
+        <div class="page-heading"><div><p class="eyebrow">АДМИНИСТРИРОВАНИЕ</p><h1>Импорт Excel</h1><p class="muted">Загрузка выполняется в фоне; прогресс приходит через SignalR.</p></div></div>
+        <div class="panel upload-panel">
+          <div><h2>Загрузить книгу</h2><p class="muted">Нужен лист «Товары», лист «IP-доступ» необязателен. Максимум 10 МБ.</p></div>
+          <form @submit.prevent="uploadWorkbook"><input ref="uploadFile" type="file" accept=".xlsx" required><button class="primary" :disabled="busy">Начать импорт</button></form>
+        </div>
+        <div v-if="currentImport" class="panel progress-panel">
+          <div class="progress-heading"><div><span class="eyebrow">ЗАДАНИЕ {{ currentImport.id }}</span><h2>{{ statusText(currentImport.status) }}</h2></div><button class="secondary" @click="refreshImport(currentImport.id)">Обновить</button></div>
+          <div class="progress-track"><span :style="{ width: progressPercent + '%' }"></span></div>
+          <div class="stats"><span>Обработано <b>{{ currentImport.processedRows }} / {{ currentImport.totalRows }}</b></span><span>Принято <b>{{ currentImport.acceptedRows }}</b></span><span>Отклонено <b>{{ currentImport.rejectedRows }}</b></span><span>IP-правил <b>{{ currentImport.accessBindingsUpdated }}</b></span></div>
+          <p v-if="currentImport.failureMessage" class="error-text">{{ currentImport.failureMessage }}</p>
+          <div v-if="importErrors.length" class="table-wrap"><table><thead><tr><th>Лист</th><th>Строка</th><th>Поле</th><th>Причина</th></tr></thead><tbody><tr v-for="(error, index) in importErrors" :key="index"><td>{{ error.sheet }}</td><td>{{ error.rowNumber }}</td><td>{{ error.field }}</td><td>{{ error.message }}</td></tr></tbody></table></div>
+        </div>
+        <div class="panel"><div class="section-title"><h2>История импорта</h2><button class="secondary" @click="loadImports">Обновить</button></div><div class="table-wrap"><table><thead><tr><th>Файл</th><th>Статус</th><th>Принято</th><th>Отклонено</th><th>Дата</th><th></th></tr></thead><tbody><tr v-for="job in imports" :key="job.id"><td>{{ job.fileName }}</td><td>{{ statusText(job.status) }}</td><td>{{ job.acceptedRows }}</td><td>{{ job.rejectedRows }}</td><td>{{ date(job.createdAt) }}</td><td><button class="text-button" @click="refreshImport(job.id)">Подробнее</button></td></tr></tbody></table></div></div>
+      </section>
+
+      <section v-if="tab === 'access' && isAdmin">
+        <div class="page-heading"><div><p class="eyebrow">АДМИНИСТРИРОВАНИЕ</p><h1>Доступ по IP</h1><p class="muted">Клиентские привязки истекают по TTL. Ваш текущий адрес: <b>{{ currentIp || '—' }}</b></p></div><button class="secondary" @click="loadAccess">Обновить</button></div>
+        <div class="panel"><h2>Добавить или продлить доступ</h2><form class="inline-form" @submit.prevent="addAccess"><input v-model="accessForm.ipAddress" placeholder="192.168.4.25" required><input v-model="accessForm.device" placeholder="Устройство"><input v-model="accessForm.comment" placeholder="Комментарий"><label>TTL, ч <input v-model.number="accessForm.ttlHours" type="number" min="1" max="720" required></label><button class="primary">Сохранить</button></form></div>
+        <div class="panel"><div class="section-title"><h2>IP-привязки и сессии</h2><span class="muted">Администратор определяется конфигурацией сервера</span></div><div class="table-wrap"><table><thead><tr><th>IP</th><th>Роль</th><th>Устройство</th><th>Истекает</th><th>Статус</th><th></th></tr></thead><tbody><tr v-for="binding in bindings" :key="binding.id"><td>{{ binding.ipAddress }}</td><td>{{ binding.role }}</td><td>{{ binding.device || '—' }}</td><td>{{ binding.expiresAt ? date(binding.expiresAt) : 'без срока' }}</td><td><span :class="binding.active ? 'stock' : 'empty'">{{ binding.active ? 'Активна' : 'Неактивна' }}</span></td><td><button class="text-button danger" @click="deleteAccess(binding)">Удалить</button></td></tr></tbody></table></div></div>
+      </section>
+
+      <section v-if="tab === 'audit' && isAdmin">
+        <div class="page-heading"><div><p class="eyebrow">НАБЛЮДАЕМОСТЬ</p><h1>Аудит-журнал</h1><p class="muted">Запросы, IP клиента, результат и время.</p></div><button class="secondary" @click="loadAudit">Обновить</button></div>
+        <div class="panel"><form class="inline-form" @submit.prevent="loadAudit"><input v-model="auditFilter.ip" placeholder="IP-адрес"><select v-model="auditFilter.result"><option value="">Все результаты</option><option value="Allowed">Разрешён</option><option value="Denied">Отказ</option></select><input v-model.number="auditFilter.take" type="number" min="1" max="500"><button class="primary">Применить фильтр</button></form><div class="table-wrap"><table><thead><tr><th>Время (UTC)</th><th>IP</th><th>Действие</th><th>Результат</th><th>HTTP</th></tr></thead><tbody><tr v-for="entry in auditEntries" :key="entry.id"><td>{{ date(entry.occurredAt) }}</td><td>{{ entry.ipAddress }}</td><td>{{ entry.action }}</td><td><span :class="entry.result === 'Allowed' ? 'stock' : 'empty'">{{ entry.result === 'Allowed' ? 'Разрешён' : 'Отказ' }}</span></td><td>{{ entry.statusCode }}</td></tr></tbody></table></div></div>
+      </section>
+    </main>
+    <footer>API-каталог · Вариант 11 <a href="/swagger">Swagger API</a></footer>
+
+    <div v-if="editing" class="modal-backdrop" @click.self="editing = null">
+      <form class="modal panel" @submit.prevent="saveProduct">
+        <div class="section-title"><h2>Изменить товар</h2><button type="button" class="icon-button" @click="editing = null">×</button></div>
+        <label>Название<input v-model="editing.name" required></label>
+        <div class="two-fields"><label>Категория<input v-model="editing.category" required></label><label>Бренд<input v-model="editing.brand" required></label></div>
+        <div class="two-fields"><label>Цена<input v-model.number="editing.price" type="number" min="0.01" step="0.01" required></label><label>Остаток<input v-model.number="editing.stock" type="number" min="0" step="1" required></label></div>
+        <label>Рейтинг<input v-model.number="editing.rating" type="number" min="1" max="5" step="0.1" required></label>
+        <label>Характеристики JSON<textarea v-model="editing.characteristicsJson" rows="5"></textarea></label>
+        <button class="primary">Сохранить изменения</button>
+      </form>
+    </div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

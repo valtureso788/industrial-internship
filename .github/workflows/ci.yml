@@ -1,0 +1,29 @@
+name: build-and-test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ApiCatalog.Api/ClientApp/package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build Vue client
+        run: npm ci --prefix ApiCatalog.Api/ClientApp
+      - name: Bundle Vue client
+        run: npm run build --prefix ApiCatalog.Api/ClientApp
+      - name: Restore
+        run: dotnet restore ApiCatalog.sln
+      - name: Build
+        run: dotnet build ApiCatalog.sln --no-restore --configuration Release
+      - name: Test
+        run: dotnet test ApiCatalog.sln --no-build --configuration Release --logger "console;verbosity=normal"

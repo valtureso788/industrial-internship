@@ -1,0 +1,71 @@
+services:
+  database:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: apicatalog
+      POSTGRES_USER: apicatalog
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U apicatalog -d apicatalog"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: ApiCatalog.Api/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: Host=database;Port=5432;Database=apicatalog;Username=apicatalog;Password=${POSTGRES_PASSWORD}
+      Access__AdminIps: ${ADMIN_IPS:-127.0.0.1,::1,172.30.0.1}
+      Access__TrustedProxyIps: 172.30.0.2
+    expose:
+      - "8080"
+    depends_on:
+      database:
+        condition: service_healthy
+    networks:
+      internal:
+      edge:
+        ipv4_address: 172.30.0.3
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.29-alpine
+    environment:
+      TRUSTED_NETWORK: ${TRUSTED_NETWORK:-192.168.4.0/24}
+      ADMIN_NETWORK: ${ADMIN_NETWORK:-172.30.0.0/24}
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+    volumes:
+      - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    depends_on:
+      - api
+    networks:
+      edge:
+        ipv4_address: 172.30.0.2
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health/live >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+networks:
+  internal:
+    internal: true
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  postgres_data:
